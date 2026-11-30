@@ -1,0 +1,9 @@
+# MPLAB X : sorties generees et configuration privee
+**/build/
+**/dist/
+**/nbproject/private/
+*.o
+*.elf
+*.hex
+*.map
+*.lst
