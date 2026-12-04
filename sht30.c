@@ -305,11 +305,11 @@ void SHT30_Init(void)
 // ================= LECTURE SHT30 =================
 // Lit la temperature (degres C) et l'humidite relative (%)
 
-bool SHT30_Read(float *temperature, float *humidite)
+bool SHT30_Read(int16_t *temperature10, uint16_t *humidite10)
 {
     uint8_t data[6];
 
-    if (temperature == NULL || humidite == NULL)
+    if (temperature10 == NULL || humidite10 == NULL)
         return false;
 
     // 1. START + adresse en ecriture
@@ -356,13 +356,17 @@ bool SHT30_Read(float *temperature, float *humidite)
     if (SHT30_CRC8(&data[3], 2) != data[5])
         return false;
 
-    // 7. Conversions (formules de la datasheet)
+    // 7. Conversions entier en dixiemes, sans float ni double.
     uint16_t rawTemp = ((uint16_t)data[0] << 8) | data[1];
     uint16_t rawHum  = ((uint16_t)data[3] << 8) | data[4];
 
-    *temperature = -45.0f + (175.0f * rawTemp / 65535.0f);
-    *humidite    = 100.0f * rawHum / 65535.0f;
+    // La temperature SHT30 va de -45,0 a 130,0 degres C.
+    int32_t temperatureCalculee10 =
+        (int32_t)(((uint32_t)rawTemp * 1750UL + 32767UL) / 65535UL) - 450L;
+    *temperature10 = (int16_t)temperatureCalculee10;
 
+    // L'humidite relative est conservee en dixiemes de pourcent.
+    *humidite10 = (uint16_t)(((uint32_t)rawHum * 1000UL + 32767UL) / 65535UL);
     return true;
 
 erreur:
@@ -374,15 +378,34 @@ erreur:
 // Retourne temperature et humidite en dixiemes (arrondies).
 // En cas d'erreur : temperature = SHT30_ERREUR_TEMP, humidite = SHT30_ERREUR_HUM
 
+// Arrondit les dixiemes au multiple de 5 le plus proche (soit 0,5 degre C).
+static int16_t ArrondirTemperatureDemiDegre(int16_t temperature10)
+{
+    int32_t valeur = temperature10;
+    bool negatif = (valeur < 0);
+
+    // Le calcul sur la valeur absolue traite symetriquement les temperatures negatives.
+    if (negatif)
+        valeur = -valeur;
+
+    valeur = ((valeur + 2L) / 5L) * 5L;
+
+    if (negatif)
+        valeur = -valeur;
+
+    return (int16_t)valeur;
+}
+
 SHT30_Data SHT30_GetData(void)
 {
     SHT30_Data mesure;
-    float t, h;
+    int16_t temperature10;
+    uint16_t humidite10;
 
-    if (SHT30_Read(&t, &h))
+    if (SHT30_Read(&temperature10, &humidite10))
     {
-        mesure.temperature = (int16_t)(t * 10.0f + (t >= 0.0f ? 0.5f : -0.5f));
-        mesure.humidite    = (uint16_t)(h * 10.0f + 0.5f);
+        mesure.temperature = ArrondirTemperatureDemiDegre(temperature10);
+        mesure.humidite    = humidite10;
     }
     else
     {
