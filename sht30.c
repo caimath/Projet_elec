@@ -82,17 +82,17 @@
 #define SHT30_ADDR_WRITE 0x88
 #define SHT30_ADDR_READ  0x89
 
-// Mesure en dixiemes : temperature = 234 -> 23.4 C, humidite = 456 -> 45.6 %
+// Temperature en dixiemes : 234 -> 23.4 C ; humidite en entier : 46 -> 46 %.
 typedef struct
 {
     int16_t  temperature;
-    uint16_t humidite;
+    uint8_t  humidite;  // Pourcentage entier de 0 a 100.
 
 } SHT30_Data;
 
 // Valeurs renvoyees par SHT30_GetData() en cas d'erreur de lecture
 #define SHT30_ERREUR_TEMP  INT16_MIN
-#define SHT30_ERREUR_HUM   0xFFFF
+#define SHT30_ERREUR_HUM   UINT8_MAX
 
 // RB1 = SCL
 // RB2 = SDA
@@ -305,11 +305,11 @@ void SHT30_Init(void)
 // ================= LECTURE SHT30 =================
 // Lit la temperature (degres C) et l'humidite relative (%)
 
-bool SHT30_Read(int16_t *temperature10, uint16_t *humidite10)
+bool SHT30_Read(int16_t *temperature10, uint8_t *humidite)
 {
     uint8_t data[6];
 
-    if (temperature10 == NULL || humidite10 == NULL)
+    if (temperature10 == NULL || humidite == NULL)
         return false;
 
     // 1. START + adresse en ecriture
@@ -365,8 +365,8 @@ bool SHT30_Read(int16_t *temperature10, uint16_t *humidite10)
         (int32_t)(((uint32_t)rawTemp * 1750UL + 32767UL) / 65535UL) - 450L;
     *temperature10 = (int16_t)temperatureCalculee10;
 
-    // L'humidite relative est conservee en dixiemes de pourcent.
-    *humidite10 = (uint16_t)(((uint32_t)rawHum * 1000UL + 32767UL) / 65535UL);
+    // Arrondi direct de la valeur brute au pourcentage entier le plus proche.
+    *humidite = (uint8_t)(((uint32_t)rawHum * 100UL + 32767UL) / 65535UL);
     return true;
 
 erreur:
@@ -374,9 +374,9 @@ erreur:
     return false;
 }
 
-// ================= MESURE EN DIXIEMES =================
-// Retourne temperature et humidite en dixiemes (arrondies).
-// En cas d'erreur : temperature = SHT30_ERREUR_TEMP, humidite = SHT30_ERREUR_HUM
+// ================= MESURE ET ARRONDIS =================
+// Retourne la temperature en dixiemes et l'humidite en pourcentage entier.
+// En cas d'erreur : temperature = SHT30_ERREUR_TEMP, humidite = SHT30_ERREUR_HUM.
 
 // Arrondit les dixiemes au multiple de 5 le plus proche (soit 0,5 degre C).
 static int16_t ArrondirTemperatureDemiDegre(int16_t temperature10)
@@ -400,12 +400,12 @@ SHT30_Data SHT30_GetData(void)
 {
     SHT30_Data mesure;
     int16_t temperature10;
-    uint16_t humidite10;
+    uint8_t humidite;
 
-    if (SHT30_Read(&temperature10, &humidite10))
+    if (SHT30_Read(&temperature10, &humidite))
     {
         mesure.temperature = ArrondirTemperatureDemiDegre(temperature10);
-        mesure.humidite    = humidite10;
+        mesure.humidite    = humidite;
     }
     else
     {
@@ -417,7 +417,7 @@ SHT30_Data SHT30_GetData(void)
 }
 
 // ================= AFFICHAGE =================
-// Ecrit "label + valeur en dixiemes + unite" (ex : 234 -> "23.4"),
+// Ecrit la temperature : "label + valeur en dixiemes + unite" (ex : 234 -> "23.4"),
 // complete avec des espaces jusqu'a 16 caracteres
 
 static void FormatDixiemes(char *out, const char *label, int16_t v10, const char *unite)
@@ -446,7 +446,12 @@ static void AfficherMesure(SHT30_Data m)
         Lcd_Write_String(ligne);
 
         // Ligne 2 : humidite relative
-        FormatDixiemes(ligne, "HR: ", (int16_t)m.humidite, " %");
+        // Affiche directement le pourcentage entier, sans chiffre decimal.
+        sprintf(ligne, "HR: %u %%", (unsigned int)m.humidite);
+        uint8_t n = (uint8_t)strlen(ligne);
+        while (n < 16)
+            ligne[n++] = ' ';
+        ligne[16] = '\0';
         Lcd_Set_Cursor(2, 1);
         Lcd_Write_String(ligne);
     }
@@ -475,14 +480,15 @@ static void UART1_WriteString(const char *s)
         UART1_Write((uint8_t)*s++);
 }
 
-// Envoie la mesure en JSON sur la console : {"t":237,"h":456}
+// Envoie la mesure en JSON sur la console : {"t":235,"h":46}.
 // En cas d'erreur capteur : {"err":1}
 static void EnvoyerMesure(SHT30_Data m)
 {
     char trame[32];
 
     if (m.temperature != SHT30_ERREUR_TEMP)
-        sprintf(trame, "{\"t\":%d,\"h\":%u}\r\n", m.temperature, m.humidite);
+        sprintf(trame, "{\"t\":%d,\"h\":%u}\r\n",
+                m.temperature, (unsigned int)m.humidite);
     else
         sprintf(trame, "{\"err\":1}\r\n");
 
