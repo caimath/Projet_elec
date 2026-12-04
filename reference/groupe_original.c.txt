@@ -63,13 +63,14 @@
 #include <xc.h>
 #include <stdint.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "lcd.h"
 
 // ============================================================================
-// Structures et définitions API (RTC DS1307 & Capteur BMP280)
+// Structures et définitions API (RTC DS1307, Capteur BMP280 & Capteur SHT30)
 // ============================================================================
 
 // Structure exposée à l'API pour la lecture complète de la RTC DS1307 (en décimal)
@@ -95,12 +96,32 @@ typedef struct
     char mask;         // Masque des bits utiles du registre BCD
 } RtcConfig;
 
-// Structure exposée à l'API par le groupe BMP280
+// Structure exposée à l'API par le groupe BMP280 (2 octets au total)
+// temperature : encodée sur uint8_t (0 = -40°C, pas de 0.5°C, max 250 = 85°C)
+// pression    : encodée sur uint8_t (0 = 850 hPa, pas de 1 hPa, max 255 = 1105 hPa)
 typedef struct
 {
-    int16_t temperature; // Valeur en °C * 10 (ex: 252 => 25.2 °C)
-    uint16_t pression;   // Valeur en hPa * 10 (ex: 10134 => 1013.4 hPa)
+    uint8_t temperature; // (T_reelle + 40) * 2 (ex: 0 => -40°C, 130 => 25°C, 250 => 85°C)
+    uint8_t pression;    // P_reelle_hPa - 850 (ex: 0 => 850 hPa, 163 => 1013 hPa, 255 => 1105 hPa)
 } BMP280_Data;
+
+// Structure exposée à l'API par le groupe SHT30
+// Temperature en dixiemes : 235 -> 23.5 C ; humidite en entier : 46 -> 46 %.
+typedef struct
+{
+    int16_t temperature;
+    uint8_t humidite; // Pourcentage entier de 0 a 100.
+} SHT30_Data;
+
+// Adresse I2C 7 bits du SHT30 : 0x44 (broche ADDR a GND -> 0x88 en ecriture / 0x89 en lecture)
+// Si ADDR a VCC : 0x45 (0x8A / 0x8B)
+#define SHT30_ADDR 0x44
+
+// Valeurs renvoyees par SHT30_GetData() en cas d'erreur de lecture
+#define SHT30_ERREUR_TEMP INT16_MIN
+#define SHT30_ERREUR_HUM  UINT8_MAX
+
+#define BMP280_PRESS_OFFSET_HPA 850
 
 // Adresses I2C (7 bits) : 0x76 correspond a 0xEC en ecriture (0xED en lecture)
 #define BMP280_ADDR_DEFAULT 0x76
@@ -129,9 +150,9 @@ const RtcConfig rtcConfigs[7] = {
     {"/rtc/config/minute", "Minute", 0x01, 0, 59, 0x7F},
     {"/rtc/config/second", "Second", 0x00, 0, 59, 0x7F}};
 
-// Entrées du menu principal "/" (stockées en Flash via const)
-const char *const menuLabels[4] = {"RTC", "BMP", "SHT", "Datalogger"};
-const char *const menuPaths[4] = {"/rtc", "/bmp", "/sht", "/datalogger"};
+// Entrées du menu principal "/" (SHT et BMP regroupés sur un seul choix)
+const char *const menuLabels[3] = {"RTC", "SHT/BMP", "Datalogger"};
+const char *const menuPaths[3] = {"/rtc", "/sht", "/datalogger"};
 
 // Drapeaux mis à 1 par les interruptions des boutons
 volatile char btnUp = 0;     // RA7 : Scroll Up / +1
@@ -170,6 +191,12 @@ static void I2C2_ReadRegs(uint8_t addr7, uint8_t reg, uint8_t *buf, uint8_t len)
 bool BMP280_Init(uint8_t *chip_id_out);
 BMP280_Data BMP280_ReadData(void);
 
+// Fonctions du capteur SHT30 (Groupe SHT30)
+static uint8_t SHT30_CRC8(uint8_t *data, uint8_t len);
+bool SHT30_Read(int16_t *temperature10, uint8_t *humidite);
+static int16_t ArrondirTemperatureDemiDegre(int16_t temperature10);
+SHT30_Data SHT30_GetData(void);
+
 // ============================================================================
 // Programme principal
 // ============================================================================
@@ -177,7 +204,7 @@ BMP280_Data BMP280_ReadData(void);
 void main(void)
 {
     char path[25] = "/";  // Chemin actuel dans le menu
-    char cursor = 0;      // Position du curseur dans "/" (0 à 3)
+    char cursor = 0;      // Position du curseur dans "/" (0 à 2)
     char editValue = 0;   // Valeur en cours d'édition dans "/rtc/config/..."
     char needRefresh = 1; // 1 = rafraîchir l'écran LCD
     char lastSeconds = 0xFF;
@@ -275,7 +302,7 @@ void main(void)
         {
             btnDown = 0;
 
-            if (strcmp(path, "/") == 0 && cursor < 3)
+            if (strcmp(path, "/") == 0 && cursor < 2)
             {
                 cursor++;
             }
@@ -348,8 +375,8 @@ void main(void)
             LATCbits.LATC2 = !LATCbits.LATC2; // Simulation d'une sauvegarde EEPROM
         }
 
-        // --- 6. Rafraîchissement chaque seconde dans "/rtc" et "/bmp" ---
-        if (strcmp(path, "/rtc") == 0 || strcmp(path, "/bmp") == 0)
+        // --- 6. Rafraîchissement chaque seconde dans "/rtc" et "/sht" ---
+        if (strcmp(path, "/rtc") == 0 || strcmp(path, "/sht") == 0)
         {
             char currentSeconds = getRegisterValue(0x00) & 0x7F;
             if (currentSeconds != lastSeconds)
@@ -379,27 +406,27 @@ void __interrupt() fonc(void)
     // 1. Détection d'un appui bouton (uniquement si la protection n'est pas active)
     if (PIE0bits.IOCIE == 1 && (IOCAF != 0 || IOCCF != 0))
     {
-        if (IOCAFbits.IOCAF7 == 1)
+        if (IOCAFbits.IOCAF7 == 1 && PORTAbits.RA7 == 0)
         {
             btnUp = 1;
         }
-        else if (IOCAFbits.IOCAF6 == 1)
+        else if (IOCAFbits.IOCAF6 == 1 && PORTAbits.RA6 == 0)
         {
             btnDown = 1;
         }
-        else if (IOCCFbits.IOCCF0 == 1)
+        else if (IOCCFbits.IOCCF0 == 1 && PORTCbits.RC0 == 0)
         {
             btnOk = 1;
         }
-        else if (IOCCFbits.IOCCF1 == 1)
+        else if (IOCCFbits.IOCCF1 == 1 && PORTCbits.RC1 == 0)
         {
             btnReturn = 1;
         }
 
         // Protection globale écrite une seule fois pour tous les boutons :
+        PIE0bits.IOCIE = 0; // Bloque toute nouvelle interruption bouton pendant ~100 ms
         IOCAF = 0;          // Acquitte tous les flags IOC du port A
         IOCCF = 0;          // Acquitte tous les flags IOC du port C
-        PIE0bits.IOCIE = 0; // Bloque toute nouvelle interruption bouton pendant ~100 ms
         TMR0L = 0;          // Remet le compteur Timer0 à zéro
         PIR3bits.TMR0IF = 0;
         T0CON0bits.EN = 1; // Démarre la temporisation Timer0
@@ -522,7 +549,7 @@ void displayScreen(const char *path, char cursor, char editValue)
 
     if (strcmp(path, "/") == 0)
     {
-        char topIndex = (cursor / 2) * 2;
+        char topIndex = (cursor >= 2) ? 1 : 0;
         sprintf(line1, "%s%s", (cursor == topIndex) ? "- " : "", menuLabels[topIndex]);
         sprintf(line2, "%s%s", (cursor == topIndex + 1) ? "- " : "", menuLabels[topIndex + 1]);
     }
@@ -543,27 +570,45 @@ void displayScreen(const char *path, char cursor, char editValue)
         sprintf(line1, (cfgIdx == 0) ? "20%02d" : "%d", (int)editValue);
         strcpy(line2, rtcConfigs[cfgIdx].label);
     }
-    else if (strcmp(path, "/bmp") == 0)
+    else if (strcmp(path, "/sht") == 0)
     {
-        if (!bmp_ok)
+        // 1) Température et humidité provenant du SHT30
+        SHT30_Data sht = SHT30_GetData();
+        if (sht.temperature != SHT30_ERREUR_TEMP)
         {
-            strcpy(line1, "Erreur BMP280");
-            snprintf(line2, sizeof(line2), "ID:%d (0x%02X)", bmp_chip_id, bmp_chip_id);
+            const char *signe = (sht.temperature < 0) ? "-" : "";
+            uint16_t t_abs_dci = (uint16_t)abs((int)sht.temperature);
+            snprintf(line1, sizeof(line1), "%s%u.%u ""\xDF""C     %u %%",
+                     signe,
+                     (unsigned int)(t_abs_dci / 10),
+                     (unsigned int)(t_abs_dci % 10),
+                     (unsigned int)sht.humidite);
         }
         else
         {
-            BMP280_Data d = BMP280_ReadData();
-            int16_t t_abs = (int16_t)abs((int)d.temperature);
-            const char *signe = (d.temperature < 0) ? "-" : "";
+            strcpy(line1, "T: Err  H: Err");
+        }
 
-            // d.temperature est en °C * 10 ; d.pression est en hPa * 10
-            snprintf(line1, sizeof(line1), "T: %s%d.%d C", signe, t_abs / 10, t_abs % 10);
-            snprintf(line2, sizeof(line2), "P: %u.%u hPa", (unsigned int)(d.pression / 10), (unsigned int)(d.pression % 10));
+        // 2) Pression provenant du BMP280 (calcule sa propre compensation thermique interne)
+        uint16_t p_hpa = 0;
+        if (bmp_ok)
+        {
+            BMP280_Data bmp = BMP280_ReadData();
+            p_hpa = (uint16_t)bmp.pression + BMP280_PRESS_OFFSET_HPA;
+        }
+
+        if (!bmp_ok)
+        {
+            snprintf(line2, sizeof(line2), "P: Err (0x%02X)", bmp_chip_id);
+        }
+        else
+        {
+            snprintf(line2, sizeof(line2), "%u hPa", (unsigned int)p_hpa);
         }
     }
     else
     {
-        // Pour "/sht", "/datalogger" : affiche "(SHT)", "(Datalogger)"
+        // Pour "/datalogger" : affiche "(Datalogger)"
         sprintf(line1, "(%s)", menuLabels[cursor]);
     }
 
@@ -762,7 +807,7 @@ BMP280_Data BMP280_ReadData(void)
     int32_t adc_P = ((int32_t)raw[0] << 12) | ((int32_t)raw[1] << 4) | (raw[2] >> 4);
     int32_t adc_T = ((int32_t)raw[3] << 12) | ((int32_t)raw[4] << 4) | (raw[5] >> 4);
 
-    // Compensation temperature -> T_centi en 0.01 °C, puis conversion en °C * 10
+    // Compensation temperature -> T_centi en 0.01 °C
     int32_t var1_t = ((((adc_T >> 3) - ((int32_t)dig_T1 << 1))) * ((int32_t)dig_T2)) >> 11;
     int32_t var2_t = (((((adc_T >> 4) - ((int32_t)dig_T1)) * ((adc_T >> 4) - ((int32_t)dig_T1))) >> 12) *
                       ((int32_t)dig_T3)) >>
@@ -770,14 +815,16 @@ BMP280_Data BMP280_ReadData(void)
     t_fine = var1_t + var2_t;
     int32_t T_centi = (t_fine * 5 + 128) >> 8;
 
-    int32_t T_dci = (T_centi >= 0) ? ((T_centi + 5) / 10) : ((T_centi - 5) / 10);
-    if (T_dci < -32768)
-        T_dci = -32768;
-    if (T_dci > 32767)
-        T_dci = 32767;
-    out.temperature = (int16_t)T_dci;
+    // Encodage uint8 : -40°C => 0, pas de 0.5°C (50 en 0.01°C), 250 valeurs (-40°C à 85°C)
+    int32_t t_shifted = T_centi + 4000;
+    int32_t t_steps = (t_shifted >= 0) ? ((t_shifted + 25) / 50) : 0;
+    if (t_steps < 0)
+        t_steps = 0;
+    if (t_steps > 250)
+        t_steps = 250;
+    out.temperature = (uint8_t)t_steps;
 
-    // Compensation pression -> p en Pa * 256, puis conversion en hPa * 10 (10 Pa par unite)
+    // Compensation pression -> p en Pa * 256, puis encodage uint8 (850 hPa => 0, pas de 1 hPa)
     int64_t var1_p = ((int64_t)t_fine) - 128000;
     int64_t var2_p = var1_p * var1_p * (int64_t)dig_P6;
     var2_p = var2_p + ((var1_p * (int64_t)dig_P5) << 17);
@@ -793,13 +840,198 @@ BMP280_Data BMP280_ReadData(void)
         var2_p = (((int64_t)dig_P8) * p) >> 19;
         p = ((p + var1_p + var2_p) >> 8) + (((int64_t)dig_P7) << 4);
 
-        int64_t p_hpa_x10 = (p + 1280) / 2560;
-        if (p_hpa_x10 < 0)
-            p_hpa_x10 = 0;
-        if (p_hpa_x10 > 65535)
-            p_hpa_x10 = 65535;
-        out.pression = (uint16_t)p_hpa_x10;
+        int64_t p_hpa = (p + 12800) / 25600;
+        int32_t p_encoded = (int32_t)p_hpa - BMP280_PRESS_OFFSET_HPA;
+        if (p_encoded < 0)
+            p_encoded = 0;
+        if (p_encoded > 255)
+            p_encoded = 255;
+        out.pression = (uint8_t)p_encoded;
     }
 
     return out;
+}
+
+// ============================================================================
+// Fonctions du capteur SHT30 (Groupe SHT30 - sur le bus matériel I2C2)
+// ============================================================================
+
+// Polynome 0x31, valeur initiale 0xFF (datasheet Sensirion)
+static uint8_t SHT30_CRC8(uint8_t *data, uint8_t len)
+{
+    uint8_t crc = 0xFF;
+
+    for (uint8_t i = 0; i < len; i++)
+    {
+        crc ^= data[i];
+
+        for (uint8_t j = 0; j < 8; j++)
+        {
+            if (crc & 0x80)
+                crc = (crc << 1) ^ 0x31;
+            else
+                crc <<= 1;
+        }
+    }
+
+    return crc;
+}
+
+// Lit la temperature (en dixiemes de degres C) et l'humidite relative (%) via I2C2
+bool SHT30_Read(int16_t *temperature10, uint8_t *humidite)
+{
+    uint8_t data[6];
+    uint16_t timeout;
+
+    if (temperature10 == NULL || humidite == NULL)
+        return false;
+
+    // 1. Envoi de la commande de mesure 0x2400 (haute repetabilite, sans clock stretching)
+    I2C2ERRbits.NACKIF = 0;
+    I2C2CON0bits.RSEN = 0;
+    I2C2CNT = 2;
+    I2C2ADB1 = (uint8_t)(SHT30_ADDR << 1); // 0x88
+    I2C2TXB = 0x24;
+    I2C2CON0bits.S = 1;
+
+    timeout = 5000;
+    while (I2C2PIRbits.SCIF == 0)
+    {
+        if (--timeout == 0)
+            return false;
+    }
+    I2C2PIRbits.SCIF = 0;
+
+    timeout = 5000;
+    while (I2C2STAT1bits.TXBE == 0)
+    {
+        if (I2C2ERRbits.NACKIF || --timeout == 0)
+        {
+            I2C2ERRbits.NACKIF = 0;
+            I2C2PIRbits.PCIF = 0;
+            return false;
+        }
+    }
+
+    I2C2TXB = 0x00;
+
+    timeout = 5000;
+    while (I2C2PIRbits.PCIF == 0)
+    {
+        if (I2C2ERRbits.NACKIF || --timeout == 0)
+        {
+            I2C2ERRbits.NACKIF = 0;
+            I2C2PIRbits.PCIF = 0;
+            return false;
+        }
+    }
+    I2C2PIRbits.PCIF = 0;
+
+    if (I2C2ERRbits.NACKIF)
+    {
+        I2C2ERRbits.NACKIF = 0;
+        return false;
+    }
+
+    // 2. Attendre la fin de la mesure (15 ms max)
+    __delay_ms(20);
+
+    // 3. Lecture des 6 octets : T_MSB, T_LSB, T_CRC, HR_MSB, HR_LSB, HR_CRC
+    I2C2ERRbits.NACKIF = 0;
+    I2C2CON0bits.RSEN = 0;
+    I2C2ADB1 = (uint8_t)((SHT30_ADDR << 1) | 0x01); // 0x89
+    I2C2CNT = 6;
+    I2C2CON0bits.S = 1;
+
+    timeout = 5000;
+    while (I2C2PIRbits.SCIF == 0)
+    {
+        if (--timeout == 0)
+            return false;
+    }
+    I2C2PIRbits.SCIF = 0;
+    I2C2CON1bits.ACKCNT = 1;
+
+    for (uint8_t i = 0; i < 6; i++)
+    {
+        timeout = 5000;
+        while (I2C2STAT1bits.RXBF == 0)
+        {
+            if (I2C2ERRbits.NACKIF || --timeout == 0)
+            {
+                I2C2ERRbits.NACKIF = 0;
+                I2C2PIRbits.PCIF = 0;
+                return false;
+            }
+        }
+        data[i] = I2C2RXB;
+    }
+
+    timeout = 5000;
+    while (I2C2PIRbits.PCIF == 0)
+    {
+        if (--timeout == 0)
+            break;
+    }
+    I2C2PIRbits.PCIF = 0;
+
+    // 4. Verification des CRC
+    if (SHT30_CRC8(&data[0], 2) != data[2])
+        return false;
+
+    if (SHT30_CRC8(&data[3], 2) != data[5])
+        return false;
+
+    // 5. Conversions entier en dixiemes, sans float ni double.
+    uint16_t rawTemp = ((uint16_t)data[0] << 8) | data[1];
+    uint16_t rawHum  = ((uint16_t)data[3] << 8) | data[4];
+
+    // La temperature SHT30 va de -45,0 a 130,0 degres C.
+    int32_t temperatureCalculee10 =
+        (int32_t)(((uint32_t)rawTemp * 1750UL + 32767UL) / 65535UL) - 450L;
+    *temperature10 = (int16_t)temperatureCalculee10;
+
+    // Arrondi direct de la valeur brute au pourcentage entier le plus proche.
+    *humidite = (uint8_t)(((uint32_t)rawHum * 100UL + 32767UL) / 65535UL);
+    return true;
+}
+
+// Arrondit les dixiemes au multiple de 5 le plus proche (soit 0,5 degre C).
+static int16_t ArrondirTemperatureDemiDegre(int16_t temperature10)
+{
+    int32_t valeur = temperature10;
+    bool negatif = (valeur < 0);
+
+    // Le calcul sur la valeur absolue traite symetriquement les temperatures negatives.
+    if (negatif)
+        valeur = -valeur;
+
+    valeur = ((valeur + 2L) / 5L) * 5L;
+
+    if (negatif)
+        valeur = -valeur;
+
+    return (int16_t)valeur;
+}
+
+// Retourne la temperature en dixiemes (arrondie a 0.5 C) et l'humidite en % entier.
+// En cas d'erreur : temperature = SHT30_ERREUR_TEMP, humidite = SHT30_ERREUR_HUM.
+SHT30_Data SHT30_GetData(void)
+{
+    SHT30_Data mesure;
+    int16_t temperature10;
+    uint8_t humidite;
+
+    if (SHT30_Read(&temperature10, &humidite))
+    {
+        mesure.temperature = ArrondirTemperatureDemiDegre(temperature10);
+        mesure.humidite    = humidite;
+    }
+    else
+    {
+        mesure.temperature = SHT30_ERREUR_TEMP;
+        mesure.humidite    = SHT30_ERREUR_HUM;
+    }
+
+    return mesure;
 }

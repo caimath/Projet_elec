@@ -1,0 +1,66 @@
+Validation du 4 decembre 2026
+7 suites PC reussies avec MSVC /W4 /WX /std:c11.
+13 sources C compilees pour PIC18F26K83 avec XC8 4.00 et -Werror.
+La derniere modification du bus I2C a aussi ete retestee et recompilee separement.
+Generation finale du .hex non validee : XC8 s'arrete aussi avec un programme minimal.
+Aucun essai physique effectue sur la carte.
+
+Sortie des tests PC :
+test_record.c
+record.c
+Génération de code en cours...
+OK: 4 octets, plages completes 16 bits, erreurs et taille EEPROM.
+
+
+test_acquisition.c
+acquisition.c
+time_service.c
+Génération de code en cours...
+OK: pilotes injectes, sequence, cache, erreurs, reprise et reconfiguration.
+
+
+test_storage.c
+datalogger.c
+record.c
+session.c
+Génération de code en cours...
+OK: journal, 120 mesures, commits, coupures, pannes, Clear et sessions.
+
+
+test_sensor_codec.c
+sensor_codec.c
+time_service.c
+Génération de code en cours...
+OK: formats du groupe, BCD/12h, dates, CRC SHT30 et compensation BMP280.
+
+
+test_integration.c
+acquisition.c
+acquisition_drivers.c
+group_sensors.c
+sensor_codec.c
+time_service.c
+datalogger.c
+record.c
+session.c
+Génération de code en cours...
+OK: pilotes reels du groupe, adaptateurs, API, 6 mesures EEPROM, reprise et RTC Set.
+
+
+test_ui.c
+OK: boutons, anti-rebond, confirmation Clear, erreurs et arbitrage du menu.
+
+
+test_i2c_bus.c
+i2c_bus.c
+Génération de code en cours...
+OK: bus I2C, sequence, STOP, NACK, collision, timeout reel et reprise.
+
+
+OK: 13 sources C compilees pour PIC18F26K83. Liaison non executee.
+
+Correctif de lecture RTC du 4 decembre 2026 :
+Course CNT/NACK reproduite : statut 4 avant correction, statut 0 apres.
+Sept suites PC reussies avec le test de transition des registres pendant Bus_Update.
+i2c_bus.c compile pour PIC18F26K83 avec XC8 -Werror.
+Validation sur carte du nouveau correctif encore necessaire.

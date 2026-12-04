@@ -29,7 +29,7 @@ void Lcd_Cmd(char a)
     EN1  = 0;             // => E = 0
 }
 
-void Lcd_Clear()
+void Lcd_Clear(void)
 {
 	Lcd_Cmd(0);
 	Lcd_Cmd(1);
@@ -56,7 +56,7 @@ void Lcd_Set_Cursor(char a, char b)
 	}
 }
 
-void Lcd_Init()
+void Lcd_Init(void)
 {
   Lcd_Port(0x00);
    __delay_ms(20);
@@ -91,20 +91,20 @@ void Lcd_Write_Char(char a)
    EN1 = 0;
 }
 
-void Lcd_Write_String(char *a)
+void Lcd_Write_String(const char *a)
 {
 	int i;
 	for(i=0;a[i]!='\0';i++)
 	   Lcd_Write_Char(a[i]);
 }
 
-void Lcd_Shift_Right()
+void Lcd_Shift_Right(void)
 {
 	Lcd_Cmd(0x01);
 	Lcd_Cmd(0x0C);
 }
 
-void Lcd_Shift_Left()
+void Lcd_Shift_Left(void)
 {
 	Lcd_Cmd(0x01);
 	Lcd_Cmd(0x08);
