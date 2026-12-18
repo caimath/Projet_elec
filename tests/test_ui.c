@@ -24,6 +24,11 @@ static Status fakeAcquisition=ST_EMPTY;
 static Acquisition_Source fakeFailureSource=ACQ_SOURCE_NONE;
 static Bus_Diagnostic fakeBusError;
 static uint32_t now;
+static bool fakeExport;
+void UART1_Init(void) {}
+void SerialProtocol_Init(uint32_t (*millis)(void)) { (void)millis; }
+void SerialProtocol_Update(bool allowExport) { (void)allowExport; }
+bool SerialProtocol_IsExporting(void) { return fakeExport; }
 void Platform_InitTime(void) {}
 uint32_t Platform_Millis(void) { return now; }
 void Bus_Init(void) {}
@@ -49,11 +54,16 @@ Status DL_GetMetadata(DL_Metadata *out) { *out=(DL_Metadata){0,5,6}; return ST_O
 uint16_t DL_GetCapacity(void) { return 120; }
 Status DL_RequestClear(void) { ++clears; fakeClear=ST_BUSY; return ST_OK; }
 Status DL_GetClearResult(void) { return fakeClear; }
+Status DL_GetResetResult(void) { return fakeSession==DL_CLEARING ? ST_BUSY : ST_EMPTY; }
 Status DL_RequestReadIndex(uint16_t index) { (void)index; ++reads; return ST_OK; }
 Status DL_GetRecord(MeteoRecord *out) { *out=(MeteoRecord){24,65,163,0}; return ST_OK; }
 uint16_t Record_PressureHpa(const MeteoRecord *out) { return (uint16_t)(out->pression+850u); }
 void Session_Init(uint32_t (*millis)(void)) { (void)millis; }
-Status Session_Start(const DL_Config *cfg) { assert(cfg->nombreMesures==6); ++starts; fakeSession=DL_WAIT; return ST_OK; }
+Status Session_StartAuto(const DL_Config *cfg, uint32_t cycle_s)
+{
+    assert(cfg->nombreMesures==120 && cfg->intervalle_s==60 && cycle_s==7200);
+    ++starts; fakeSession=DL_WAIT; return ST_OK;
+}
 void Session_Stop(void) { fakeSession=DL_IDLE; }
 void Session_Update(void) {}
 Status Session_GetResult(void) { return ST_OK; }
@@ -79,7 +89,7 @@ int main(void)
     /* Les rebonds plus courts que 20 ms ne produisent pas de commande. */
     PORTCbits.RC0=0; assert(pollButtons(45)==0);
     PORTCbits.RC0=1; assert(pollButtons(50)==0 && pollButtons(75)==0);
-    screen=DL_MENU; loggerCursor=4;
+    screen=DL_MENU; loggerCursor=5;
     handleButton(OK); assert(screen==CLEAR_CONFIRM && clears==0);
     handleButton(BACK); assert(screen==DL_MENU && clears==0);
     handleButton(OK); handleButton(OK);
@@ -97,6 +107,27 @@ int main(void)
     screen=COUNT_EDIT; config.nombreMesures=120;
     handleButton(UP); assert(config.nombreMesures==1);
     handleButton(DOWN); assert(config.nombreMesures==120);
+    screen=CYCLE_EDIT; cycleSeconds=60;
+    handleButton(DOWN); assert(cycleSeconds==DL_CYCLE_MAX_S);
+    handleButton(UP); assert(cycleSeconds==60);
+    cycleSeconds=DL_DEFAULT_CYCLE_S; handleButton(OK); assert(screen==DL_MENU);
+    loggerCursor=0; handleButton(UP); assert(loggerCursor==5);
+    handleButton(DOWN); assert(loggerCursor==0);
+    fakeSession=DL_CLEARING;
+    assert(sessionActive());
+    screen=RECORD_VIEW; reading=false; requestRecordRead(); assert(messageStatus==ST_BUSY && !reading);
+    screen=MESSAGE;
+    char clearLine1[17],clearLine2[17]; render(clearLine1,clearLine2);
+    assert(strcmp(clearLine1,"Effacement...")==0);
+    screen=CLEAR_CONFIRM; handleButton(OK); assert(clears==1 && fakeSession==DL_CLEARING);
+    screen=DL_MENU; loggerCursor=0; handleButton(OK); assert(fakeSession==DL_IDLE && !startRequested);
+    showStatus(ST_IO); render(clearLine1,clearLine2); assert(strcmp(clearLine2,"Communication")==0);
+    fakeExport=true;
+    screen=CLEAR_CONFIRM; handleButton(OK); assert(clears==1 && messageStatus==ST_BUSY);
+    screen=RECORD_VIEW; reading=false; requestRecordRead(); assert(!reading && messageStatus==ST_BUSY);
+    screen=DL_MENU; loggerCursor=0; handleButton(OK); assert(!startRequested);
+    screen=RTC_VIEW; handleButton(OK); assert(screen==MESSAGE && messageStatus==ST_BUSY);
+    fakeExport=false;
     char firstLine[17],secondLine[17];
     screen=SENSORS; fakeAcquisition=ST_IO; updateServices(200);
     render(firstLine,secondLine);

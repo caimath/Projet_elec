@@ -11,6 +11,8 @@
 #include "m93c66.h"
 #include "platform_time.h"
 #include "i2c_bus.h"
+#include "uart1.h"
+#include "serial_protocol.h"
 
 #define RS LATAbits.LATA0
 #define EN1 LATAbits.LATA1
@@ -20,16 +22,18 @@
 #define D7 LATAbits.LATA5
 #include "lcd.h"
 
-enum { HOME, RTC_VIEW, SENSORS, DL_MENU, INTERVAL_EDIT, COUNT_EDIT,
+enum { HOME, RTC_VIEW, SENSORS, DL_MENU, INTERVAL_EDIT, COUNT_EDIT, CYCLE_EDIT,
        RECORD_VIEW, CLEAR_CONFIRM, RTC_EDIT, MESSAGE };
 enum { UP=1, DOWN=2, OK=4, BACK=8 };
 static const char *const rootLabels[] = {"RTC", "SHT/BMP", "Datalogger"};
-static const char *const loggerLabels[] = {"Session ON/OFF", "Intervalle", "Nb mesures",
+static const char *const loggerLabels[] = {"Session ON/OFF", "Intervalle", "Max mesures", "Cycle (min)",
                                            "Lire EEPROM", "Clear EEPROM"};
+enum { LOGGER_COUNT = sizeof loggerLabels / sizeof loggerLabels[0] };
 static const char *const dateLabels[] = {"Annee", "Mois", "Jour", "Heures", "Minutes", "Secondes"};
 static uint8_t screen, rootCursor, loggerCursor, dateField;
 static uint16_t recordIndex;
-static DL_Config config = {5,6};
+static DL_Config config = {DL_DEFAULT_INTERVAL_S,DL_CAPACITY};
+static uint32_t cycleSeconds = DL_DEFAULT_CYCLE_S;
 static DateTime editedDate = {2026,1,1,0,0,0};
 static MeteoRecord displayedRecord;
 static Status messageStatus = ST_EMPTY, refreshStatus = ST_EMPTY, readStatus = ST_EMPTY;
@@ -41,7 +45,7 @@ static char previousLine1[17], previousLine2[17];
 static bool sessionActive(void)
 {
     DL_State state = Session_GetState();
-    return state == DL_WAIT || state == DL_ACQUIRE || state == DL_STOPPING;
+    return state == DL_WAIT || state == DL_ACQUIRE || state == DL_STOPPING || state == DL_CLEARING;
 }
 
 static void showStatus(Status status) { messageStatus = status; screen = MESSAGE; }
@@ -102,11 +106,9 @@ static void initializeBoard(void)
     LATA=0; LATB=0; LATC=0;
     TRISA=0xC0; TRISB=0x80; TRISC=0x93; /* RC4 = entree SPI EEPROM. */
     ODCONB=0x06;
-    U1RXPPS=0x17; RC6PPS=0x13;
-    U1CON0=0xA0; U1CON1=0x80; U1CON2=0; U1BRG=UART_BRG_VALUE;
     /* Timer0 appartient a Platform ; boutons scrutes avec anti-rebond en ms. */
     PIE0bits.IOCIE=0; IOCAF=0; IOCCF=0;
-    Platform_InitTime(); Bus_Init(); Lcd_Init(); Lcd_Clear();
+    Platform_InitTime(); UART1_Init(); Bus_Init(); Lcd_Init(); Lcd_Clear();
 }
 
 /* Un appui est valide au relachement. UP/DOWN se repetent apres 600 ms. */
@@ -156,7 +158,7 @@ static void changeDate(bool up)
 static void requestRecordRead(void)
 {
     if (sessionActive() || reading || startRequested || settingClock || setRequested ||
-        DL_GetClearResult()==ST_BUSY) { showStatus(ST_BUSY); return; }
+        DL_GetClearResult()==ST_BUSY || SerialProtocol_IsExporting()) { showStatus(ST_BUSY); return; }
     readStatus=DL_RequestReadIndex(recordIndex);
     if (readStatus==ST_OK) { reading=true; readStatus=ST_BUSY; }
     else showStatus(readStatus);
@@ -175,13 +177,16 @@ static void handleButton(uint8_t event)
     if (event==UP || event==DOWN) {
         bool up=event==UP;
         if (screen==HOME) rootCursor=(uint8_t)((rootCursor+(up?2u:1u))%3u);
-        else if (screen==DL_MENU) loggerCursor=(uint8_t)((loggerCursor+(up?4u:1u))%5u);
+        else if (screen==DL_MENU) loggerCursor=(uint8_t)((loggerCursor+(up?LOGGER_COUNT-1u:1u))%LOGGER_COUNT);
         else if (screen==INTERVAL_EDIT)
             config.intervalle_s=up ? (config.intervalle_s<DL_INTERVAL_MAX_S ? config.intervalle_s+1u : 1u) :
                                             (config.intervalle_s>1u ? config.intervalle_s-1u : DL_INTERVAL_MAX_S);
         else if (screen==COUNT_EDIT)
             config.nombreMesures=up ? (config.nombreMesures<DL_GetCapacity() ? config.nombreMesures+1u : 1u) :
                                              (config.nombreMesures>1u ? config.nombreMesures-1u : DL_GetCapacity());
+        else if (screen==CYCLE_EDIT)
+            cycleSeconds=up ? (cycleSeconds<DL_CYCLE_MAX_S ? cycleSeconds+60u : 60u) :
+                              (cycleSeconds>60u ? cycleSeconds-60u : DL_CYCLE_MAX_S);
         else if (screen==RTC_EDIT) changeDate(up);
         else if (screen==RECORD_VIEW && !reading && DL_GetMetadata(&metadata)==ST_OK && metadata.count!=0u) {
             recordIndex=up ? (recordIndex+1u<metadata.count ? recordIndex+1u : 0u) :
@@ -193,7 +198,7 @@ static void handleButton(uint8_t event)
     switch(screen) {
     case HOME: screen=rootCursor==0u ? RTC_VIEW : rootCursor==1u ? SENSORS : DL_MENU; break;
     case RTC_VIEW:
-        if (sessionActive() || settingClock || setRequested || startRequested) { showStatus(ST_BUSY); break; }
+        if (sessionActive() || settingClock || setRequested || startRequested || SerialProtocol_IsExporting()) { showStatus(ST_BUSY); break; }
         (void)RTC_GetLatest(&editedDate); dateField=0; screen=RTC_EDIT; break;
     case RTC_EDIT:
         if (++dateField<6u) break;
@@ -202,22 +207,23 @@ static void handleButton(uint8_t event)
         switch(loggerCursor) {
         case 0:
             if (sessionActive()) { Session_Stop(); showStatus(ST_OK); }
-            else if (reading || settingClock || setRequested || DL_GetClearResult()==ST_BUSY) showStatus(ST_BUSY);
+            else if (reading || settingClock || setRequested || DL_GetClearResult()==ST_BUSY || SerialProtocol_IsExporting()) showStatus(ST_BUSY);
             else { startRequested=true; showStatus(ST_BUSY); }
             break;
         case 1: screen=INTERVAL_EDIT; break;
         case 2: screen=COUNT_EDIT; break;
-        case 3:
+        case 3: screen=CYCLE_EDIT; break;
+        case 4:
             recordIndex=0; screen=RECORD_VIEW; requestRecordRead(); break;
         default: screen=CLEAR_CONFIRM; break;
         }
         break;
-    case INTERVAL_EDIT: case COUNT_EDIT: screen=DL_MENU; break;
+    case INTERVAL_EDIT: case COUNT_EDIT: case CYCLE_EDIT: screen=DL_MENU; break;
     case RECORD_VIEW:
         if (!reading) requestRecordRead();
         break;
     case CLEAR_CONFIRM:
-        if (settingClock || setRequested) { showStatus(ST_BUSY); break; }
+        if (settingClock || setRequested || DL_GetResetResult()==ST_BUSY || SerialProtocol_IsExporting()) { showStatus(ST_BUSY); break; }
         startRequested=false; Session_Stop();
         messageStatus=DL_RequestClear(); clearing=messageStatus==ST_OK;
         screen=MESSAGE;
@@ -239,6 +245,8 @@ static void updateServices(uint32_t now)
         if (status!=ST_BUSY) { refreshPending=false; refreshStatus=status; }
     }
     DL_Update();
+    SerialProtocol_Update(!reading && !clearing && !settingClock && !setRequested && !startRequested &&
+                          DL_GetClearResult()!=ST_BUSY && DL_GetResetResult()!=ST_BUSY);
     Session_Update();
     {
         DL_State state=Session_GetState();
@@ -267,7 +275,7 @@ static void updateServices(uint32_t now)
         return;
     }
     if (startRequested && !refreshPending && !setRequested && DL_GetStatus()!=ST_BUSY) {
-        status=Session_Start(&config);
+        status=Session_StartAuto(&config,cycleSeconds);
         if (status!=ST_BUSY) { startRequested=false; showStatus(status); }
     }
     if (!refreshPending && !sessionActive() && !setRequested && !startRequested &&
@@ -313,7 +321,9 @@ static void render(char line1[17], char line2[17])
     case INTERVAL_EDIT:
         snprintf(line1,17,"Intervalle (s)"); snprintf(line2,17,"%lu OK:valider",(unsigned long)config.intervalle_s); break;
     case COUNT_EDIT:
-        snprintf(line1,17,"Nb mesures"); snprintf(line2,17,"%u OK:valider",(unsigned)config.nombreMesures); break;
+        snprintf(line1,17,"Max mesures"); snprintf(line2,17,"%u OK:valider",(unsigned)config.nombreMesures); break;
+    case CYCLE_EDIT:
+        snprintf(line1,17,"Cycle (min)"); snprintf(line2,17,"%lu OK:valider",(unsigned long)(cycleSeconds/60u)); break;
     case RECORD_VIEW:
         if (readStatus==ST_OK && displayedRecord.erreur==ST_OK) {
             snprintf(line1,17,"#%u %dC %u%%",(unsigned)(recordIndex+1u),(int)displayedRecord.temperature,(unsigned)displayedRecord.humidite);
@@ -329,11 +339,15 @@ static void render(char line1[17], char line2[17])
     case CLEAR_CONFIRM:
         snprintf(line1,17,"Effacer EEPROM ?"); snprintf(line2,17,"OK:oui RET:non"); break;
     case MESSAGE:
-        if (DL_GetClearResult()==ST_BUSY) { snprintf(line1,17,"Effacement..."); snprintf(line2,17,"Patientez"); }
+        if (DL_GetClearResult()==ST_BUSY || DL_GetResetResult()==ST_BUSY) {
+            snprintf(line1,17,"Effacement..."); snprintf(line2,17,"Patientez");
+        }
         else if (startRequested || setRequested || settingClock) { snprintf(line1,17,"Operation..."); snprintf(line2,17,"Patientez"); }
         else {
             snprintf(line1,17,"Statut ST:%u",(unsigned)messageStatus);
-            snprintf(line2,17,"%s %u/%u",sessionActive()?"ON":"OFF",count,(unsigned)DL_GetCapacity());
+            if (messageStatus!=ST_OK && messageStatus!=ST_BUSY)
+                snprintf(line2,17,"%s",statusLabel(messageStatus));
+            else snprintf(line2,17,"%s %u/%u",sessionActive()?"ON":"OFF",count,(unsigned)DL_GetCapacity());
         }
         break;
     default: break;
@@ -355,7 +369,7 @@ static void updateDisplay(uint32_t now)
 void main(void)
 {
     Status status;
-    initializeBoard(); DL_Init(); Session_Init(Platform_Millis);
+    initializeBoard(); DL_Init(); Session_Init(Platform_Millis); SerialProtocol_Init(Platform_Millis);
     status=EEPROM_Init();
     if (status==ST_OK) status=Acquisition_Init();
     if (status==ST_OK) (void)DL_RequestMount();

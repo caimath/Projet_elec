@@ -33,6 +33,14 @@ Status DL_SetInterval(uint32_t seconds);
 Status DL_GetRecord(MeteoRecord *out);
 
 Status DL_RequestClear(void);
+/* Journal vide durable, sans effacer les anciens octets de mesures.
+ * Service monte et au repos ; les nouveaux records remplaceront les anciens. */
+Status DL_RequestReset(void);
+Status DL_GetResetResult(void);
+/* Fige le journal pendant un export, sans copie de tous les records en RAM.
+ * Les lectures indexees restent disponibles ; les mutations retournent BUSY. */
+Status DL_BeginReadout(DL_Metadata *out);
+void DL_EndReadout(void);
 /* Appeler apres Acquisition_Update(), au plus une operation EEPROM. */
 void DL_Update(void);
 /* Statut conserve jusqu'a la demande Clear suivante ; ST_EMPTY au demarrage. */

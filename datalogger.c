@@ -11,9 +11,9 @@ typedef enum {
     IDLE, MOUNT_A, MOUNT_B, START_ACQUIRE, ACQUIRE, INVALIDATE, CHECK_INVALIDATE,
     WRITE_RECORD, CHECK_RECORD, WRITE_HEADER, CHECK_HEADER, WRITE_COMMIT,
     CHECK_COMMIT, READ_RECORD, CLEAR_INVALIDATE, CLEAR_CHECK_INVALIDATE,
-    CLEAR_WRITE, CLEAR_CHECK
+    CLEAR_WRITE, CLEAR_CHECK, RESET_INVALIDATE_OLD, RESET_CHECK_OLD
 } Step;
-typedef enum { MOUNT_ONLY, APPEND, READ_LAST, READ_INDEX } Operation;
+typedef enum { MOUNT_ONLY, APPEND, READ_LAST, READ_INDEX, RESET } Operation;
 static const DL_Backend hardware = {EE_SIZE, EEPROM_ReadByte, EEPROM_WriteByte};
 static const DL_Backend *storage = &hardware;
 static Step step;
@@ -23,8 +23,8 @@ static union { Mesure acquisition; MeteoRecord record; } value;
 static uint8_t header[SLOT_SIZE], bytes[RECORD_SIZE];
 static uint8_t indexByte, activeSlot, sequence, candidateSequence, targetSlot;
 static uint16_t readIndex, clearAddress;
-static bool mounted, candidateValid, foreignFormat, committedInvalid, writing;
-static Status result, clearResult;
+static bool mounted, candidateValid, foreignFormat, committedInvalid, writing, readout;
+static Status result, clearResult, resetResult;
 
 static uint16_t crc16(const uint8_t *data, uint8_t length)
 {
@@ -66,6 +66,7 @@ static bool succeeded(Status status)
     if (status != ST_BUSY) {
         mounted = false; /* Relecture obligatoire apres un commit ambigu. */
         if (clearResult == ST_BUSY) clearResult = status;
+        if (resetResult == ST_BUSY) resetResult = status;
         finish(status);
     }
     return false;
@@ -80,14 +81,14 @@ static bool verify(uint16_t address, uint8_t expected)
 
 void DL_Init(void)
 {
-    storage = &hardware; step = IDLE; mounted = false; writing = false;
+    storage = &hardware; step = IDLE; mounted = false; writing = readout = false;
     memset(&metadata, 0, sizeof metadata);
-    result = clearResult = ST_EMPTY; operation = MOUNT_ONLY;
+    result = clearResult = resetResult = ST_EMPTY; operation = MOUNT_ONLY;
 }
 
 Status DL_InitWithBackend(const DL_Backend *backend)
 {
-    if (step != IDLE) return ST_BUSY;
+    if (step != IDLE || readout) return ST_BUSY;
     if (backend == NULL || backend->read == NULL || backend->write == NULL ||
         backend->size < HEADER_SIZE + RECORD_SIZE) return ST_INVALID;
     DL_Init(); storage = backend;
@@ -104,7 +105,7 @@ static void beginMount(Operation requested)
 
 Status DL_RequestMount(void)
 {
-    if (step != IDLE) return ST_BUSY;
+    if (step != IDLE || readout) return ST_BUSY;
     beginMount(MOUNT_ONLY);
     return ST_OK;
 }
@@ -125,7 +126,7 @@ static void afterMount(void)
 
 Status DL_RequestRecord(void)
 {
-    if (step != IDLE) return ST_BUSY;
+    if (step != IDLE || readout) return ST_BUSY;
     if (!mounted) beginMount(APPEND);
     else {
         if (metadata.count >= DL_GetCapacity()) return ST_FULL;
@@ -165,7 +166,7 @@ Status DL_GetMetadata(DL_Metadata *out)
 
 Status DL_SetInterval(uint32_t seconds)
 {
-    if (step != IDLE) return ST_BUSY;
+    if (step != IDLE || readout) return ST_BUSY;
     if (!mounted || metadata.count != 0u || seconds > DL_INTERVAL_MAX_S) return ST_INVALID;
     metadata.interval_s = seconds;
     return ST_OK;
@@ -173,7 +174,7 @@ Status DL_SetInterval(uint32_t seconds)
 
 Status DL_RequestClear(void)
 {
-    if (clearResult == ST_BUSY) return ST_BUSY;
+    if (readout || clearResult == ST_BUSY || resetResult == ST_BUSY) return ST_BUSY;
     clearResult = result = ST_BUSY; clearAddress = 0;
     /* Finir l'acquisition ou l'append engage avant l'effacement. */
     if (step != ACQUIRE && !writing) step = CLEAR_INVALIDATE;
@@ -207,18 +208,50 @@ static void inspectHeader(uint8_t slot)
     candidate.first_timestamp = load32(header + 8);
 }
 
-static void prepareHeader(void)
+static void prepareHeader(bool empty)
 {
     uint16_t crc;
     memset(header, 0, sizeof header);
     header[0] = 'D'; header[1] = '4'; header[2] = DL_FORMAT_VERSION;
-    header[3] = (uint8_t)(sequence + 1u); header[4] = (uint8_t)(metadata.count + 1u);
-    header[5] = (uint8_t)metadata.interval_s;
-    header[6] = (uint8_t)(metadata.interval_s >> 8);
-    header[7] = (uint8_t)(metadata.interval_s >> 16);
-    store32(header + 8, metadata.first_timestamp);
+    header[3] = (uint8_t)(sequence + 1u);
+    if (!empty) {
+        header[4] = (uint8_t)(metadata.count + 1u);
+        header[5] = (uint8_t)metadata.interval_s;
+        header[6] = (uint8_t)(metadata.interval_s >> 8);
+        header[7] = (uint8_t)(metadata.interval_s >> 16);
+        store32(header + 8, metadata.first_timestamp);
+    }
     crc = crc16(header, 12); header[12] = (uint8_t)crc; header[13] = (uint8_t)(crc >> 8);
     targetSlot = activeSlot ^ 1u;
+}
+
+Status DL_RequestReset(void)
+{
+    if (step != IDLE || readout) return ST_BUSY;
+    if (!mounted) return ST_INVALID;
+    operation = RESET; resetResult = result = ST_BUSY;
+    prepareHeader(true); writing = true; step = INVALIDATE;
+    return ST_OK;
+}
+
+Status DL_GetResetResult(void) { return resetResult; }
+
+Status DL_BeginReadout(DL_Metadata *out)
+{
+    if (out == NULL) return ST_INVALID;
+    if (step != IDLE || readout) return ST_BUSY;
+    if (!mounted) return ST_INVALID;
+    *out = metadata; readout = true;
+    return ST_OK;
+}
+
+void DL_EndReadout(void)
+{
+    if (!readout) return;
+    /* Les callbacks BUSY ne retiennent aucun pointeur et n'ont rien fait :
+     * une lecture indexee peut donc etre abandonnee a une frontiere d'acces. */
+    if (step == READ_RECORD) finish(ST_EMPTY);
+    readout = false;
 }
 
 void DL_Update(void)
@@ -258,13 +291,15 @@ void DL_Update(void)
         }
         if (status != ST_OK) status = Record_EncodeError(status, bytes);
         if (!succeeded(status)) break;
-        prepareHeader(); writing = true; step = INVALIDATE;
+        prepareHeader(false); writing = true; step = INVALIDATE;
         break;
     case INVALIDATE:
         if (succeeded(storage->write((uint16_t)(base + COMMIT), 0))) step = CHECK_INVALIDATE;
         break;
     case CHECK_INVALIDATE:
-        if (verify((uint16_t)(base + COMMIT), 0)) { indexByte = 0; step = WRITE_RECORD; }
+        if (verify((uint16_t)(base + COMMIT), 0)) {
+            indexByte = 0; step = operation == RESET ? WRITE_HEADER : WRITE_RECORD;
+        }
         break;
     case WRITE_RECORD:
         if (succeeded(storage->write((uint16_t)(recordAddress + indexByte), bytes[indexByte])) && ++indexByte == RECORD_SIZE) {
@@ -288,6 +323,11 @@ void DL_Update(void)
         break;
     case CHECK_COMMIT:
         if (!verify((uint16_t)(base + COMMIT), DL_COMMIT_MARKER)) break;
+        if (operation == RESET) {
+            memset(&metadata, 0, sizeof metadata); ++sequence; activeSlot = targetSlot;
+            step = RESET_INVALIDATE_OLD;
+            break;
+        }
         ++metadata.count; ++sequence; activeSlot = targetSlot;
         if (!succeeded(Record_Decode(bytes, &value.record))) break;
         if (clearResult == ST_BUSY) { writing = false; step = CLEAR_INVALIDATE; }
@@ -297,6 +337,17 @@ void DL_Update(void)
         if (!succeeded(storage->read((uint16_t)(HEADER_SIZE + readIndex * RECORD_SIZE + indexByte), &byte))) break;
         bytes[indexByte] = byte;
         if (++indexByte == RECORD_SIZE && succeeded(Record_Decode(bytes, &value.record))) finish(ST_OK);
+        break;
+    case RESET_INVALIDATE_OLD:
+        /* Le journal vide est commis avant de retirer l'ancien entete.
+         * Aucun ancien count ne doit ressusciter apres reutilisation des records. */
+        if (succeeded(storage->write((uint16_t)((activeSlot ^ 1u) * SLOT_SIZE + COMMIT), 0)))
+            step = RESET_CHECK_OLD;
+        break;
+    case RESET_CHECK_OLD:
+        if (verify((uint16_t)((activeSlot ^ 1u) * SLOT_SIZE + COMMIT), 0)) {
+            finish(ST_EMPTY); resetResult = ST_OK;
+        }
         break;
     case CLEAR_INVALIDATE:
         if (succeeded(storage->write((uint16_t)(clearAddress * SLOT_SIZE + COMMIT), 0))) step = CLEAR_CHECK_INVALIDATE;

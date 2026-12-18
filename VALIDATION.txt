@@ -64,3 +64,40 @@ Course CNT/NACK reproduite : statut 4 avant correction, statut 0 apres.
 Sept suites PC reussies avec le test de transition des registres pendant Bus_Update.
 i2c_bus.c compile pour PIC18F26K83 avec XC8 -Werror.
 Validation sur carte du nouveau correctif encore necessaire.
+
+Cycles automatiques et UART structures du 18 decembre 2026 :
+- Defaut : 60 secondes / maximum 120 mesures / cycle de 7200 secondes.
+- Purge logique durable : 18 ecritures + 18 lectures ; pas de reecriture du payload.
+- Reprise apres verification count=0 ; Stop/Clear manuel annulent la repetition.
+- UART1 RC6 TX / RC7 RX, 9600 8N1, RX active et tamponnee par interruption.
+- Commandes LIVE, STATUS, DUMP ; reponses JSON Lines v1, ids et unites explicites.
+- Export : debut, records indexes, fin ; verrou de mutations, timeout de 180 secondes.
+- Neuf suites PC reussies (build/tests_uart.log), dont cycles, coupures, UART,
+  export des 120 records, erreurs RX/TX/EEPROM, timeout et reprise de purge.
+- JSON relu par le parseur Python standard : 122 trames, 120 index uniques,
+  memes ids, nombres entiers/null, unites et comptage de fin verifies.
+- main.c, datalogger.c, platform_time.c, uart1.c et serial_protocol.c compiles
+  pour PIC18F26K83, XC8 4.00, C99 O1 Werror, sorties build/uart_*.p1.
+- Liaison complete et validation physique non attestees dans cet environnement.
+- Recharger le projet MPLAB pour inclure uart1.c et serial_protocol.c,
+  puis recompiler/programmer et suivre PROTOCOLE_UART.md et TESTS_CARTE.md.
+
+Revalidation du ZIP fourni, 18 decembre 2026 (Linux) :
+- Le protocole UART v1 et les tests existaient deja dans le ZIP.
+- Correction du Makefile MPLAB genere : source/objet/dependance/regle de
+  compilation pour uart1.c et serial_protocol.c, en Debug et Production.
+  Liste des 15 sources comparee au XML de configuration.
+- Ignorer CRLF vide comme une ligne LF vide.
+- En overflow RX, lire le FIFO au lieu de modifier RXBE avec BSF :
+  la datasheet PIC18(L)F25/26K83 DS40001943A, section 31.11 et registre
+  UxFIFO, avertit que cette modification peut aussi effacer un octet TX.
+- Les 9 suites C sont passees avec GCC (tests/run_tests_linux.py) ;
+  sign-compare et format-truncation sont desactives pour les avertissements
+  existants de conversion CRC et de largeur LCD sur GCC.
+- Le test C genere 122 lignes JSON (begin, 120 records, end), comparables
+  octet pour octet au fixture de test Node fourni avec l'application v0.3.
+- Les 9 tests Node passent, y compris HTTP + UART simule + SQLite et CSV.
+- Les binaires anciens du ZIP (build, dist, tests/bin) et l'archive imbriquee
+  ne sont pas inclus : un nouveau .hex doit etre produit par MPLAB.
+- XC8, Windows et carte physique indisponibles pour cette revalidation :
+  aucun nouveau binaire PIC ni validation electrique n'est atteste ici.

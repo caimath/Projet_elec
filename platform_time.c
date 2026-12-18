@@ -1,4 +1,5 @@
 #include "platform_time.h"
+#include "uart1.h"
 #include <xc.h>
 
 static volatile uint32_t milliseconds;
@@ -26,6 +27,7 @@ uint32_t Platform_Millis(void)
 
 void __interrupt() stationInterrupt(void)
 {
+    UART1_OnInterrupt();
     if (PIE3bits.TMR0IE && PIR3bits.TMR0IF) {
         PIR3bits.TMR0IF = 0;
         ++milliseconds;

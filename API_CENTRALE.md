@@ -70,6 +70,10 @@ retourne ST_OK avec count=0. GetRecord ne retourne pas de record au montage.
 | DL_SetInterval(s) | Journal vide et service au repos ; zero = mode manuel |
 | DL_RequestClear | Effacement explicite de toute la memoire du backend |
 | DL_GetClearResult | Statut conserve jusqu'au Clear suivant ou reset |
+| DL_RequestReset | Journal monte et au repos : purge logique durable, sans toucher les records |
+| DL_GetResetResult | ST_BUSY puis ST_OK ou erreur, conserve jusqu'a la purge suivante ou reset |
+| DL_BeginReadout(out) | Verrou exclusif sur les mutations, metadonnees figees, service au repos |
+| DL_EndReadout | Libere le verrou et abandonne une lecture indexee encore engagee |
 
 Le backend effectue au plus un acces par DL_Update. ST_BUSY signifie
 operation non effectuee : meme adresse et valeur seront retentees.
@@ -87,11 +91,58 @@ augmente apres verification du commit, egalement pour un record d'erreur capteur
 Une erreur EEPROM arrete la session ; un Stop termine l'append en cours.
 Un Clear annule la session et attend les operations engagees avant effacement.
 
+`Session_StartAuto(&config, cycle_s)` active la repetition avec un cycle de
+1 a 86400 secondes. Le menu propose la duree en minutes (1 a 1440).
+Le nombre configure devient une limite par cycle, bornee par la capacite
+du backend. Une fois cette limite atteinte, la purge attend l'echeance du
+cycle ou la prochaine mesure due, selon ce qui arrive d'abord. La demande
+en cours est toujours terminee avant la purge ; aucune mesure supplementaire
+n'est lancee avant son succes et la verification de count=0.
+
+Le mode automatique peut reprendre un journal non vide si son intervalle
+correspond. Le compteur est restaure et la prochaine mesure attend un
+intervalle ; le delai du cycle recommence a ON. Les parametres sont copies
+a Start et ne changent pas en cours de session.
+
+`DL_RequestReset()` commet/verifie un entete de count=0, interval=0 et
+timestamp=0, puis invalide/verifie l'ancien entete. Il effectue 36 acces
+dont 18 ecritures, sans toucher les records. Avant le commit, une coupure
+conserve l'ancien journal ; apres, le journal est vide. En cas d'erreur,
+le montage est invalide et aucune reprise automatique n'est autorisee.
+Un Clear physique demande pendant la purge retourne ST_BUSY.
+
+Pendant cette purge, l'etat de session est DL_CLEARING. Un Stop termine
+la purge avec DL_STOPPING puis reste au repos, sans nouvelle acquisition.
+Une erreur de verification ou de stockage passe en DL_ERROR. Le mode
+ponctuel `Session_Start()` conserve son comportement initial.
+
 Ordre de boucle : Acquisition_Update, consommation eventuelle du
 rafraichissement dont le coordinateur est proprietaire, DL_Update,
-Session_Update, commandes/menu. Le reglage RTC et le rafraichissement ne
+SerialProtocol_Update, Session_Update, commandes/menu. Le reglage RTC et le rafraichissement ne
 demarrent pas pendant une session. Le menu interdit la lecture pendant une
 session et ne redemarre jamais automatiquement apres reset.
 
 Le format EEPROM et le protocole carte sont dans README.md et TESTS_CARTE.md.
+
+## UART structure
+
+`SerialProtocol_Init(millis)` branche UART1. `SerialProtocol_InitWithTransport`
+accepte une table persistante read/write injectable, sans dependance au PIC
+dans le parseur. Read retourne ST_EMPTY si aucun octet, Write ST_BUSY si
+aucun octet n'a pu etre emis ; ST_OK indique exactement un octet traite.
+`SerialProtocol_Update(allowExport)` fait des etapes bornees de reception,
+emission et lecture. Le drapeau interdit un nouvel export pendant une
+operation concurrente du menu. `SerialProtocol_IsExporting()` protege
+les commandes de ce menu pendant l'attente et le transfert.
+
+Le debut d'export acquiert le verrou apres un commit engage et laisse un
+tour de boucle a la session avant toute lecture indexee. Le resultat d'un
+append ne peut donc pas etre remplace par un resultat de lecture avant
+consommation par Session_Update. Les mutations retournent ST_BUSY tant
+que le verrou est tenu ; aucun nouveau record n'est accepte et une purge
+arrivee a echeance attend la fin de l'export. Le timeout libere le verrou
+meme si l'UART est bloque. L'envoi n'est pas un ACK de sauvegarde PC.
+
+Les trames, commandes, unites et regles cote application sont fixes dans
+PROTOCOLE_UART.md. Le Bluetooth reste a brancher separement.
 

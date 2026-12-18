@@ -57,7 +57,7 @@ typedef struct
     uint8_t erreur;
 } MeteoRecord;
 
-/* Nouvelle session sur journal vide : intervalle et nombre total a enregistrer. */
+/* Cadence et limite de mesures ; le mode ponctuel requiert un journal vide. */
 typedef struct
 {
     uint32_t intervalle_s;

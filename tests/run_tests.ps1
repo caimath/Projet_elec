@@ -22,7 +22,9 @@ $suites = @(
     @{Name='sensor_codec'; Sources=@('tests/test_sensor_codec.c','sensor_codec.c','time_service.c')},
     @{Name='integration'; Sources=@('tests/test_integration.c','acquisition.c','acquisition_drivers.c','group_sensors.c','sensor_codec.c','time_service.c','datalogger.c','record.c','session.c')},
     @{Name='ui'; Sources=@('tests/test_ui.c')},
-    @{Name='i2c_bus'; Sources=@('tests/test_i2c_bus.c','i2c_bus.c')}
+    @{Name='i2c_bus'; Sources=@('tests/test_i2c_bus.c','i2c_bus.c')},
+    @{Name='uart1'; Sources=@('tests/test_uart1.c','uart1.c')},
+    @{Name='serial_protocol'; Sources=@('tests/test_serial_protocol.c','serial_protocol.c','datalogger.c','record.c','session.c')}
 )
 if ($SuiteName) {
     $suites = @($suites | Where-Object { $_.Name -eq $SuiteName })

@@ -1,0 +1,28 @@
+
+== record
+OK: 4 octets, plages completes 16 bits, erreurs et taille EEPROM.
+
+== acquisition
+OK: pilotes injectes, sequence, cache, erreurs, reprise et reconfiguration.
+
+== storage
+OK: journal, commits, coupures, pannes, Clear, purge logique et cycles automatiques.
+
+== sensor_codec
+OK: formats du groupe, BCD/12h, dates, CRC SHT30 et compensation BMP280.
+
+== integration
+OK: pilotes du groupe, API, EEPROM, cycles automatiques, reprise et RTC Set.
+
+== ui
+OK: boutons, anti-rebond, confirmation Clear, erreurs et arbitrage du menu.
+
+== i2c_bus
+OK: bus I2C, sequence, STOP, NACK, collision, timeout reel et reprise.
+
+== uart1
+OK: UART1 9600 8N1, RX interrupt, tampon, erreurs, reprise et TX non bloquant.
+
+== serial_protocol
+OK: JSON UART, commandes fragmentees, 120 records, erreurs, verrou de purge et timeout.
+OK : 9 suites C

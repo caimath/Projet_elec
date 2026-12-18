@@ -141,7 +141,31 @@ int main(void)
         for (unsigned n=0;n<10u && DL_GetStatus()==ST_BUSY;++n) tick();
         assert(DL_GetRecord(&stored)==ST_OK && stored.temperature==85 && stored.humidite==75 && stored.pression==157);
     }
+    /* Les memes pilotes et l'API centrale doivent traverser plusieurs purges
+     * sans acquisition concurrente ni retour aux anciens records. */
+    assert(DL_RequestClear()==ST_OK);
+    for (unsigned i=0;i<2000u && DL_GetStatus()==ST_BUSY;++i) tick();
+    assert(DL_GetClearResult()==ST_OK);
+    unsigned commandsBefore=shtCommands, cycles=0;
+    uint16_t previousCount=0;
+    assert(Session_StartAuto(&settings,3)==ST_OK);
+    for (unsigned i=0;i<8000u;++i) {
+        tick();
+        assert(DL_GetMetadata(&metadata)==ST_OK);
+        if (metadata.count<previousCount) ++cycles;
+        previousCount=metadata.count;
+        assert(Session_GetState()!=DL_ERROR && metadata.count<=3u);
+    }
+    assert(cycles==2u && shtCommands>=commandsBefore+8u);
+    Session_Stop();
+    for (unsigned i=0;i<1000u && Session_GetState()!=DL_IDLE;++i) tick();
+    assert(Session_GetState()==DL_IDLE && DL_GetMetadata(&metadata)==ST_OK && metadata.count>0u);
+    for (uint16_t i=0;i<metadata.count;++i) {
+        assert(DL_RequestReadIndex(i)==ST_OK);
+        for (unsigned n=0;n<10u && DL_GetStatus()==ST_BUSY;++n) tick();
+        assert(DL_GetRecord(&stored)==ST_OK && stored.erreur==ST_OK && stored.temperature==85 && stored.pression==157);
+    }
     assert(transactions>0u && shtCommands==shtReads);
-    puts("OK: pilotes reels du groupe, adaptateurs, API, 6 mesures EEPROM, reprise et RTC Set.");
+    puts("OK: pilotes du groupe, API, EEPROM, cycles automatiques, reprise et RTC Set.");
     return 0;
 }

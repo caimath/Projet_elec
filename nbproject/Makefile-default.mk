@@ -51,17 +51,17 @@ OBJECTDIR=build/${CND_CONF}/${IMAGE_TYPE}
 DISTDIR=dist/${CND_CONF}/${IMAGE_TYPE}
 
 # Source Files Quoted if spaced
-SOURCEFILES_QUOTED_IF_SPACED=acquisition.c acquisition_drivers.c config_bits.c m93c66.c record.c time_service.c main.c datalogger.c group_sensors.c i2c_bus.c platform_time.c sensor_codec.c session.c
+SOURCEFILES_QUOTED_IF_SPACED=acquisition.c acquisition_drivers.c config_bits.c m93c66.c record.c time_service.c main.c datalogger.c group_sensors.c i2c_bus.c platform_time.c sensor_codec.c session.c uart1.c serial_protocol.c
 
 # Object Files Quoted if spaced
-OBJECTFILES_QUOTED_IF_SPACED=${OBJECTDIR}/acquisition.p1 ${OBJECTDIR}/acquisition_drivers.p1 ${OBJECTDIR}/config_bits.p1 ${OBJECTDIR}/m93c66.p1 ${OBJECTDIR}/record.p1 ${OBJECTDIR}/time_service.p1 ${OBJECTDIR}/main.p1 ${OBJECTDIR}/datalogger.p1 ${OBJECTDIR}/group_sensors.p1 ${OBJECTDIR}/i2c_bus.p1 ${OBJECTDIR}/platform_time.p1 ${OBJECTDIR}/sensor_codec.p1 ${OBJECTDIR}/session.p1
-POSSIBLE_DEPFILES=${OBJECTDIR}/acquisition.p1.d ${OBJECTDIR}/acquisition_drivers.p1.d ${OBJECTDIR}/config_bits.p1.d ${OBJECTDIR}/m93c66.p1.d ${OBJECTDIR}/record.p1.d ${OBJECTDIR}/time_service.p1.d ${OBJECTDIR}/main.p1.d ${OBJECTDIR}/datalogger.p1.d ${OBJECTDIR}/group_sensors.p1.d ${OBJECTDIR}/i2c_bus.p1.d ${OBJECTDIR}/platform_time.p1.d ${OBJECTDIR}/sensor_codec.p1.d ${OBJECTDIR}/session.p1.d
+OBJECTFILES_QUOTED_IF_SPACED=${OBJECTDIR}/acquisition.p1 ${OBJECTDIR}/acquisition_drivers.p1 ${OBJECTDIR}/config_bits.p1 ${OBJECTDIR}/m93c66.p1 ${OBJECTDIR}/record.p1 ${OBJECTDIR}/time_service.p1 ${OBJECTDIR}/main.p1 ${OBJECTDIR}/datalogger.p1 ${OBJECTDIR}/group_sensors.p1 ${OBJECTDIR}/i2c_bus.p1 ${OBJECTDIR}/platform_time.p1 ${OBJECTDIR}/sensor_codec.p1 ${OBJECTDIR}/session.p1 ${OBJECTDIR}/uart1.p1 ${OBJECTDIR}/serial_protocol.p1
+POSSIBLE_DEPFILES=${OBJECTDIR}/acquisition.p1.d ${OBJECTDIR}/acquisition_drivers.p1.d ${OBJECTDIR}/config_bits.p1.d ${OBJECTDIR}/m93c66.p1.d ${OBJECTDIR}/record.p1.d ${OBJECTDIR}/time_service.p1.d ${OBJECTDIR}/main.p1.d ${OBJECTDIR}/datalogger.p1.d ${OBJECTDIR}/group_sensors.p1.d ${OBJECTDIR}/i2c_bus.p1.d ${OBJECTDIR}/platform_time.p1.d ${OBJECTDIR}/sensor_codec.p1.d ${OBJECTDIR}/session.p1.d ${OBJECTDIR}/uart1.p1.d ${OBJECTDIR}/serial_protocol.p1.d
 
 # Object Files
-OBJECTFILES=${OBJECTDIR}/acquisition.p1 ${OBJECTDIR}/acquisition_drivers.p1 ${OBJECTDIR}/config_bits.p1 ${OBJECTDIR}/m93c66.p1 ${OBJECTDIR}/record.p1 ${OBJECTDIR}/time_service.p1 ${OBJECTDIR}/main.p1 ${OBJECTDIR}/datalogger.p1 ${OBJECTDIR}/group_sensors.p1 ${OBJECTDIR}/i2c_bus.p1 ${OBJECTDIR}/platform_time.p1 ${OBJECTDIR}/sensor_codec.p1 ${OBJECTDIR}/session.p1
+OBJECTFILES=${OBJECTDIR}/acquisition.p1 ${OBJECTDIR}/acquisition_drivers.p1 ${OBJECTDIR}/config_bits.p1 ${OBJECTDIR}/m93c66.p1 ${OBJECTDIR}/record.p1 ${OBJECTDIR}/time_service.p1 ${OBJECTDIR}/main.p1 ${OBJECTDIR}/datalogger.p1 ${OBJECTDIR}/group_sensors.p1 ${OBJECTDIR}/i2c_bus.p1 ${OBJECTDIR}/platform_time.p1 ${OBJECTDIR}/sensor_codec.p1 ${OBJECTDIR}/session.p1 ${OBJECTDIR}/uart1.p1 ${OBJECTDIR}/serial_protocol.p1
 
 # Source Files
-SOURCEFILES=acquisition.c acquisition_drivers.c config_bits.c m93c66.c record.c time_service.c main.c datalogger.c group_sensors.c i2c_bus.c platform_time.c sensor_codec.c session.c
+SOURCEFILES=acquisition.c acquisition_drivers.c config_bits.c m93c66.c record.c time_service.c main.c datalogger.c group_sensors.c i2c_bus.c platform_time.c sensor_codec.c session.c uart1.c serial_protocol.c
 
 
 
@@ -192,6 +192,22 @@ ${OBJECTDIR}/session.p1: session.c  nbproject/Makefile-${CND_CONF}.mk
 	@-${MV} ${OBJECTDIR}/session.d ${OBJECTDIR}/session.p1.d 
 	@${FIXDEPS} ${OBJECTDIR}/session.p1.d $(SILENT) -rsi ${MP_CC_DIR}../  
 	
+${OBJECTDIR}/uart1.p1: uart1.c  nbproject/Makefile-${CND_CONF}.mk 
+	@${MKDIR} "${OBJECTDIR}" 
+	@${RM} ${OBJECTDIR}/uart1.p1.d 
+	@${RM} ${OBJECTDIR}/uart1.p1 
+	${MP_CC} $(MP_EXTRA_CC_PRE) -mcpu=$(MP_PROCESSOR_OPTION) -c  -D__DEBUG=1  -mdebugger=pickit3   -mdfp="${DFP_DIR}/xc8"  -fno-short-double -fno-short-float -memi=wordwrite -O0 -fasmfile -maddrqual=ignore -xassembler-with-cpp -mwarn=-3 -Wa,-a -DXPRJ_default=$(CND_CONF)  -msummary=-psect,-class,+mem,-hex,-file  -ginhx32 -Wl,--data-init -mno-keep-startup -mno-download -mno-default-config-bits $(COMPARISON_BUILD)  -std=c99 -gdwarf-3 -mstack=compiled:auto:auto:auto     -o ${OBJECTDIR}/uart1.p1 uart1.c 
+	@-${MV} ${OBJECTDIR}/uart1.d ${OBJECTDIR}/uart1.p1.d 
+	@${FIXDEPS} ${OBJECTDIR}/uart1.p1.d $(SILENT) -rsi ${MP_CC_DIR}../  
+	
+${OBJECTDIR}/serial_protocol.p1: serial_protocol.c  nbproject/Makefile-${CND_CONF}.mk 
+	@${MKDIR} "${OBJECTDIR}" 
+	@${RM} ${OBJECTDIR}/serial_protocol.p1.d 
+	@${RM} ${OBJECTDIR}/serial_protocol.p1 
+	${MP_CC} $(MP_EXTRA_CC_PRE) -mcpu=$(MP_PROCESSOR_OPTION) -c  -D__DEBUG=1  -mdebugger=pickit3   -mdfp="${DFP_DIR}/xc8"  -fno-short-double -fno-short-float -memi=wordwrite -O0 -fasmfile -maddrqual=ignore -xassembler-with-cpp -mwarn=-3 -Wa,-a -DXPRJ_default=$(CND_CONF)  -msummary=-psect,-class,+mem,-hex,-file  -ginhx32 -Wl,--data-init -mno-keep-startup -mno-download -mno-default-config-bits $(COMPARISON_BUILD)  -std=c99 -gdwarf-3 -mstack=compiled:auto:auto:auto     -o ${OBJECTDIR}/serial_protocol.p1 serial_protocol.c 
+	@-${MV} ${OBJECTDIR}/serial_protocol.d ${OBJECTDIR}/serial_protocol.p1.d 
+	@${FIXDEPS} ${OBJECTDIR}/serial_protocol.p1.d $(SILENT) -rsi ${MP_CC_DIR}../  
+	
 else
 ${OBJECTDIR}/acquisition.p1: acquisition.c  nbproject/Makefile-${CND_CONF}.mk 
 	@${MKDIR} "${OBJECTDIR}" 
@@ -296,6 +312,22 @@ ${OBJECTDIR}/session.p1: session.c  nbproject/Makefile-${CND_CONF}.mk
 	${MP_CC} $(MP_EXTRA_CC_PRE) -mcpu=$(MP_PROCESSOR_OPTION) -c   -mdfp="${DFP_DIR}/xc8"  -fno-short-double -fno-short-float -memi=wordwrite -O0 -fasmfile -maddrqual=ignore -xassembler-with-cpp -mwarn=-3 -Wa,-a -DXPRJ_default=$(CND_CONF)  -msummary=-psect,-class,+mem,-hex,-file  -ginhx32 -Wl,--data-init -mno-keep-startup -mno-download -mno-default-config-bits $(COMPARISON_BUILD)  -std=c99 -gdwarf-3 -mstack=compiled:auto:auto:auto     -o ${OBJECTDIR}/session.p1 session.c 
 	@-${MV} ${OBJECTDIR}/session.d ${OBJECTDIR}/session.p1.d 
 	@${FIXDEPS} ${OBJECTDIR}/session.p1.d $(SILENT) -rsi ${MP_CC_DIR}../  
+	
+${OBJECTDIR}/uart1.p1: uart1.c  nbproject/Makefile-${CND_CONF}.mk 
+	@${MKDIR} "${OBJECTDIR}" 
+	@${RM} ${OBJECTDIR}/uart1.p1.d 
+	@${RM} ${OBJECTDIR}/uart1.p1 
+	${MP_CC} $(MP_EXTRA_CC_PRE) -mcpu=$(MP_PROCESSOR_OPTION) -c   -mdfp="${DFP_DIR}/xc8"  -fno-short-double -fno-short-float -memi=wordwrite -O0 -fasmfile -maddrqual=ignore -xassembler-with-cpp -mwarn=-3 -Wa,-a -DXPRJ_default=$(CND_CONF)  -msummary=-psect,-class,+mem,-hex,-file  -ginhx32 -Wl,--data-init -mno-keep-startup -mno-download -mno-default-config-bits $(COMPARISON_BUILD)  -std=c99 -gdwarf-3 -mstack=compiled:auto:auto:auto     -o ${OBJECTDIR}/uart1.p1 uart1.c 
+	@-${MV} ${OBJECTDIR}/uart1.d ${OBJECTDIR}/uart1.p1.d 
+	@${FIXDEPS} ${OBJECTDIR}/uart1.p1.d $(SILENT) -rsi ${MP_CC_DIR}../  
+	
+${OBJECTDIR}/serial_protocol.p1: serial_protocol.c  nbproject/Makefile-${CND_CONF}.mk 
+	@${MKDIR} "${OBJECTDIR}" 
+	@${RM} ${OBJECTDIR}/serial_protocol.p1.d 
+	@${RM} ${OBJECTDIR}/serial_protocol.p1 
+	${MP_CC} $(MP_EXTRA_CC_PRE) -mcpu=$(MP_PROCESSOR_OPTION) -c   -mdfp="${DFP_DIR}/xc8"  -fno-short-double -fno-short-float -memi=wordwrite -O0 -fasmfile -maddrqual=ignore -xassembler-with-cpp -mwarn=-3 -Wa,-a -DXPRJ_default=$(CND_CONF)  -msummary=-psect,-class,+mem,-hex,-file  -ginhx32 -Wl,--data-init -mno-keep-startup -mno-download -mno-default-config-bits $(COMPARISON_BUILD)  -std=c99 -gdwarf-3 -mstack=compiled:auto:auto:auto     -o ${OBJECTDIR}/serial_protocol.p1 serial_protocol.c 
+	@-${MV} ${OBJECTDIR}/serial_protocol.d ${OBJECTDIR}/serial_protocol.p1.d 
+	@${FIXDEPS} ${OBJECTDIR}/serial_protocol.p1.d $(SILENT) -rsi ${MP_CC_DIR}../  
 	
 endif
 

@@ -24,6 +24,10 @@
 #define RECORD_PRESSURE_MAX_HPA    (RECORD_PRESSURE_OFFSET_HPA + 255u)
 #define DL_INTERVAL_MIN_S   1UL
 #define DL_INTERVAL_MAX_S   86400UL
+#define DL_DEFAULT_INTERVAL_S 60UL
+#define DL_DEFAULT_CYCLE_S  7200UL
+#define DL_CYCLE_MIN_S      1UL
+#define DL_CYCLE_MAX_S      86400UL
 
 /* LCD : deux lignes, seize caracteres par ligne. */
 #define LCD_ROWS            2u

@@ -16,6 +16,17 @@ extern TestLatC LATCbits;
 extern TestPIE0 PIE0bits;
 extern uint8_t U1RXPPS,RC6PPS,U1CON0,U1CON1,U1CON2,IOCAF,IOCCF;
 extern uint16_t U1BRG;
+typedef struct { uint8_t GIE; } TestIntcon0;
+typedef struct { uint8_t U1RXIE,U1TXIE,TMR0IE; } TestPIE3;
+typedef struct { uint8_t RXBE,TXBE,TXBF; } TestUartFIFO;
+typedef struct { uint8_t RXFOIF,FERIF; } TestUartErrors;
+extern TestIntcon0 INTCON0bits;
+extern TestPIE3 PIE3bits;
+extern TestUartFIFO U1FIFObits;
+extern TestUartErrors U1ERRIRbits;
+extern uint8_t U1ERRIE,U1TXB;
+uint8_t TestUART_ReadHardware(void);
+#define U1RXB TestUART_ReadHardware()
 typedef union { uint8_t value; struct { unsigned MODE:3,MDR:1,CSTR:1,S:1,RSEN:1,EN:1; } bits; } TestI2CControl;
 typedef union { uint8_t value; struct { unsigned ACKCNT:1; } bits; } TestI2CAck;
 typedef union { uint8_t value; struct { unsigned SCIF:1,PCIF:1; } bits; } TestI2CFlags;

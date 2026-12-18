@@ -1,5 +1,6 @@
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "datalogger.h"
 #include "session.h"
@@ -240,10 +241,133 @@ static void testSession(void)
     assert(Session_GetState() == DL_IDLE && finish() == ST_EMPTY);
 }
 
+static void testReset(void)
+{
+    /* Une coupure restaure soit le journal precedent, soit le journal vide.
+     * La purge ne doit jamais modifier les octets des mesures. */
+    for (unsigned cut = 0; cut <= 36u; ++cut) {
+        memcpy(memory, baseline, sizeof memory); reset(); mount();
+        calls = 0;
+        assert(DL_RequestReset() == ST_OK && DL_RequestReset() == ST_BUSY);
+        assert(DL_RequestRecord() == ST_BUSY && DL_RequestClear() == ST_BUSY);
+        for (unsigned n = 0; n < cut; ++n) update();
+        assert(calls == cut && memcmp(memory + HEADER_SIZE, baseline + HEADER_SIZE, EE_SIZE - HEADER_SIZE) == 0);
+        reset(); mount();
+        assert(count() == (cut < 33u ? 2u : 0u));
+    }
+    for (unsigned failure = 1; failure <= 36u; ++failure) {
+        memcpy(memory, baseline, sizeof memory); reset(); mount();
+        calls = 0; failAt = failure;
+        assert(DL_RequestReset() == ST_OK && finish() == ST_TIMEOUT);
+        assert(calls == failure && DL_GetResetResult() == ST_TIMEOUT);
+        update(); assert(calls == failure);
+        reset(); mount(); assert(count() == (failure <= 33u ? 2u : 0u));
+        if ((failure % 2u) == 0u) {
+            memcpy(memory, baseline, sizeof memory); reset(); mount();
+            calls = 0; corruptAt = failure;
+            assert(DL_RequestReset() == ST_OK && finish() == ST_IO && DL_GetResetResult() == ST_IO);
+        }
+    }
+    memcpy(memory, baseline, sizeof memory); reset(); mount();
+    calls = writes = 0; busyAt = 1;
+    assert(DL_RequestReset() == ST_OK && finish() == ST_EMPTY);
+    assert(DL_GetResetResult() == ST_OK && calls == 37u && writes == 18u && count() == 0u);
+    assert(DL_RequestReadIndex(0) == ST_OK && finish() == ST_EMPTY);
+    /* Apres la purge, une corruption du nouvel entete ne doit pas faire
+     * reapparaitre l'ancien journal. */
+    memory[12] ^= 1u; reset();
+    assert(DL_RequestMount() == ST_OK && finish() == ST_CORRUPT);
+    memset(memory, 0xFF, sizeof memory); reset(); mount();
+    for (unsigned n = 0; n < 300u; ++n) {
+        append(); assert(count() == 1u);
+        assert(DL_RequestReset() == ST_OK && finish() == ST_EMPTY);
+        reset(); mount(); assert(count() == 0u);
+    }
+}
+
+static void testAutomatic(void)
+{
+    DL_Config config = {DL_DEFAULT_INTERVAL_S,DL_CAPACITY};
+    memset(memory, 0xFF, sizeof memory); reset(); mount(); now = 1234u;
+    assert(Session_StartAuto(&config, 0) == ST_INVALID);
+    assert(Session_StartAuto(&config, DL_CYCLE_MAX_S + 1u) == ST_INVALID);
+    assert(Session_StartAuto(&config, DL_DEFAULT_CYCLE_S) == ST_OK);
+    /* Une mesure immediate, puis 119 autres : journal plein a 119 minutes.
+     * Le reset attend l'echeance de deux heures, sans acquisition en trop. */
+    for (unsigned n = 0; n < 120u; ++n) {
+        now = 1234u + n * 60000UL; Session_Update(); finishPending();
+        assert(count() == n + 1u && Session_GetState() == DL_WAIT);
+    }
+    now = 1234u + 7199999UL; Session_Update();
+    assert(count() == 120u && starts == 120u && DL_GetStatus() != ST_BUSY);
+    now += 1u; Session_Update();
+    assert(Session_GetState() == DL_CLEARING && starts == 120u);
+    finishPending(); assert(count() == 1u && starts == 121u && Session_GetState() == DL_WAIT);
+    now += 7200000UL; Session_Update(); finishPending();
+    assert(count() == 1u && starts == 122u);
+    Session_Stop(); now += 7200000UL; Session_Update();
+    assert(Session_GetState() == DL_IDLE && count() == 1u && starts == 122u);
+
+    /* Reprise compatible apres OFF ; un changement de cadence ne peut pas
+     * reinterpreter les mesures qui sont encore dans le journal. */
+    config.intervalle_s = 2;
+    assert(Session_StartAuto(&config, 60) == ST_INVALID && count() == 1u);
+    config.intervalle_s = 60;
+    assert(Session_StartAuto(&config, 60) == ST_OK);
+    Session_Update(); assert(starts == 122u); Session_Stop();
+
+    /* Capacite injectee plus petite : recycler avant une neuvieme mesure. */
+    memset(memory, 0xFF, sizeof memory); reset();
+    assert(DL_InitWithBackend(&smallBackend) == ST_OK); mount();
+    config.intervalle_s = 2; config.nombreMesures = DL_GetCapacity(); now = 0;
+    assert(Session_StartAuto(&config, 100) == ST_OK);
+    for (unsigned n = 0; n < 8u; ++n) {
+        now = n * 2000UL; Session_Update(); finishPending(); assert(count() == n + 1u);
+    }
+    now += 2000u; Session_Update(); finishPending();
+    assert(count() == 1u && starts == 9u);
+    /* Stop pendant la purge : terminer la purge, sans nouvelle acquisition. */
+    now += 100000UL; Session_Update(); assert(Session_GetState() == DL_CLEARING);
+    Session_Stop(); finishPending();
+    assert(Session_GetState() == DL_IDLE && count() == 0u && starts == 9u);
+
+    /* Une echeance ne doit pas interrompre l'acquisition engagee. */
+    memset(memory, 0xFF, sizeof memory); reset(); mount();
+    config.nombreMesures = 120; now = 0; sourceStatus = ST_BUSY;
+    assert(Session_StartAuto(&config, 1) == ST_OK); Session_Update(); update();
+    now = 1000u; Session_Update(); assert(Session_GetState() == DL_ACQUIRE && calls == 32u);
+    sourceStatus = ST_OK;
+    while (Session_GetState() != DL_CLEARING) { update(); Session_Update(); }
+    assert(count() == 1u && starts == 1u);
+    finishPending(); assert(count() == 1u && starts == 2u);
+
+    /* Une verification de purge en erreur suspend tout redemarrage. */
+    now += 1000u; Session_Update(); failAt = calls + 36u; finishPending();
+    assert(Session_GetState() == DL_ERROR && Session_GetResult() == ST_TIMEOUT && starts == 2u);
+    unsigned before = calls;
+    now += 100000u; Session_Update(); update();
+    assert(calls == before && starts == 2u);
+
+    /* Horloge monotone qui deborde pendant le cycle. */
+    memset(memory, 0xFF, sizeof memory); reset(); mount(); now = UINT32_MAX - 500u;
+    assert(Session_StartAuto(&config, 1) == ST_OK); Session_Update(); finishPending();
+    now += 999u; Session_Update(); assert(starts == 1u);
+    now += 1u; Session_Update(); finishPending(); assert(starts == 2u && count() == 1u);
+    /* Le Clear manuel annule aussi la repetition automatique. */
+    assert(DL_RequestClear() == ST_OK); Session_Update();
+    assert(Session_GetState() == DL_IDLE && finish() == ST_EMPTY);
+    now += 100000u; Session_Update(); assert(starts == 2u);
+}
+
 int main(void)
 {
+#ifdef _MSC_VER
+    _set_error_mode(_OUT_TO_STDERR);
+    _set_abort_behavior(0,_WRITE_ABORT_MSG|_CALL_REPORTFAULT);
+#endif
     testJournal(); testCutsAndFailures(); testClear(); testCapacity(); testSession();
-    puts("OK: journal, 120 mesures, commits, coupures, pannes, Clear et sessions.");
+    testReset(); testAutomatic();
+    puts("OK: journal, commits, coupures, pannes, Clear, purge logique et cycles automatiques.");
     return 0;
 }
 
